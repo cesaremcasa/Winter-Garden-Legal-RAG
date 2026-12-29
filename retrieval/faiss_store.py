@@ -15,6 +15,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Sequence
 
+from config.paths import normalize_path
 from utils.logger import get_logger
 
 from .bm25 import _normalise_document
@@ -28,8 +29,10 @@ DEFAULT_DIMENSION = 384
 
 
 def _index_file(path: str | Path) -> Path:
-    candidate = Path(path)
-    return candidate if candidate.suffix == ".json" else candidate / "index.json"
+    candidate = normalize_path(path)
+    if candidate.suffix == ".json":
+        return candidate
+    return normalize_path(candidate / "index.json")
 
 
 def _bucket(token: str, dimension: int) -> int:

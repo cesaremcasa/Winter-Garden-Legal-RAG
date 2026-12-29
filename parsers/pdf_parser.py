@@ -7,6 +7,7 @@ from typing import Any
 
 from pypdf import PdfReader
 
+from config.paths import PathValidationError, normalize_path
 from utils.logger import get_logger
 
 from .common import (
@@ -38,7 +39,7 @@ class PDFParser:
         validate_chunking(chunk_size, chunk_overlap)
         self.chunk_size = chunk_size
         self.chunk_overlap = chunk_overlap
-        self.allowed_root = Path(allowed_root).expanduser().resolve() if allowed_root else None
+        self.allowed_root = normalize_path(allowed_root) if allowed_root else None
         self.max_file_bytes = validate_limit("max_file_bytes", max_file_bytes)
         self.max_pages = validate_limit("max_pages", max_pages)
         self.max_text_chars = validate_limit("max_text_chars", max_text_chars)
@@ -103,7 +104,10 @@ class PDFParser:
     def parse_directory(self, dir_path: str | Path) -> list[dict[str, Any]]:
         """Parse all regular PDFs below ``dir_path`` in stable path order."""
 
-        root = Path(dir_path).expanduser().resolve()
+        try:
+            root = normalize_path(dir_path)
+        except (OSError, ValueError, PathValidationError) as exc:
+            raise DocumentParseError(f"source directory does not exist: {dir_path}") from exc
         if not root.is_dir():
             raise DocumentParseError(f"source directory does not exist: {dir_path}")
         previous_root = self.allowed_root

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Iterable
+
+from config.paths import PathValidationError, decode_path_text, ensure_within_root
 
 
 class DocumentParseError(ValueError):
@@ -45,18 +48,24 @@ def safe_path(
     intentional: a symlink inside the source directory must not escape it.
     """
 
-    raw = Path(path).expanduser()
-    root = Path(allowed_root).expanduser().resolve() if allowed_root else None
+    try:
+        decoded = decode_path_text(path)
+    except PathValidationError as exc:
+        raise DocumentParseError(str(exc)) from exc
+    raw = Path(decoded).expanduser()
+    root = Path(os.path.realpath(Path(allowed_root).expanduser())) if allowed_root else None
     candidate = raw if raw.is_absolute() or root is None else root / raw
     try:
-        resolved = candidate.resolve(strict=True)
+        resolved = Path(os.path.realpath(candidate))
+        if not resolved.exists():
+            raise FileNotFoundError(resolved)
     except FileNotFoundError as exc:
         raise DocumentParseError(f"source does not exist: {path}") from exc
 
     if root is not None:
         try:
-            resolved.relative_to(root)
-        except ValueError as exc:
+            resolved = ensure_within_root(resolved, root)
+        except PathValidationError as exc:
             raise DocumentParseError("source path escapes the configured source root") from exc
 
     if not resolved.is_file():
