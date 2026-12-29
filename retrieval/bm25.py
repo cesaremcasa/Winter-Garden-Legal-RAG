@@ -8,6 +8,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Sequence
 
+from config.paths import normalize_path
 from utils.logger import get_logger
 
 from .errors import IndexCorruptionError
@@ -19,8 +20,10 @@ SCHEMA_VERSION = 1
 
 
 def _index_file(path: str | Path) -> Path:
-    candidate = Path(path)
-    return candidate if candidate.suffix == ".json" else candidate / "index.json"
+    candidate = normalize_path(path)
+    if candidate.suffix == ".json":
+        return candidate
+    return normalize_path(candidate / "index.json")
 
 
 def _normalise_document(document: str | dict[str, Any], number: int) -> dict[str, Any]:

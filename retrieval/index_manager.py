@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from config.paths import PathValidationError, ensure_within_root, normalize_path
 from parsers.common import DocumentParseError
 from parsers.html_parser import HTMLParser
 from parsers.pdf_parser import PDFParser
@@ -65,8 +66,8 @@ class IndexBuilder:
         max_text_chars: int = 1_000_000,
         embedding_model: str = "local-hash-384",
     ) -> None:
-        self.source_path = Path(source_path).expanduser().resolve()
-        self.index_path = Path(index_path).expanduser().resolve()
+        self.source_path = normalize_path(source_path)
+        self.index_path = normalize_path(index_path)
         self.chunk_size = chunk_size
         self.chunk_overlap = chunk_overlap
         self.max_file_bytes = max_file_bytes
@@ -128,9 +129,9 @@ class IndexBuilder:
             tempfile.mkdtemp(prefix=f".{self.index_path.name}-", dir=self.index_path.parent)
         )
         try:
-            documents_path = temporary / "documents.json"
-            bm25_path = temporary / "bm25" / "index.json"
-            vector_path = temporary / "faiss" / "index.json"
+            documents_path = ensure_within_root(temporary / "documents.json", temporary)
+            bm25_path = ensure_within_root(temporary / "bm25" / "index.json", temporary)
+            vector_path = ensure_within_root(temporary / "faiss" / "index.json", temporary)
             self._write_json(
                 documents_path,
                 {"schema_version": SCHEMA_VERSION, "kind": "documents", "documents": records},
@@ -152,7 +153,7 @@ class IndexBuilder:
                 "chunk_count": len(records),
                 "files": files,
             }
-            self._write_json(temporary / "manifest.json", manifest)
+            self._write_json(ensure_within_root(temporary / "manifest.json", temporary), manifest)
 
             backup: Path | None = None
             if self.index_path.exists():
@@ -183,16 +184,16 @@ class IndexManager:
     """Validate an index manifest before exposing hybrid retrieval."""
 
     def __init__(self, index_path: str | Path, *, embedding_model: str = "local-hash-384") -> None:
-        self.index_path = Path(index_path).expanduser().resolve()
+        self.index_path = normalize_path(index_path)
         self.embedding_model = embedding_model
         self.manifest = self._validate_manifest()
         self.hybrid = HybridRetrieval(
-            self.index_path / "bm25",
-            self.index_path / "faiss",
+            ensure_within_root(self.index_path / "bm25", self.index_path),
+            ensure_within_root(self.index_path / "faiss", self.index_path),
         )
 
     def _validate_manifest(self) -> dict[str, Any]:
-        manifest_path = self.index_path / "manifest.json"
+        manifest_path = ensure_within_root(self.index_path / "manifest.json", self.index_path)
         if not manifest_path.exists():
             raise FileNotFoundError(f"index manifest not found: {manifest_path}")
         manifest = _read_json(manifest_path)
@@ -205,14 +206,13 @@ class IndexManager:
         if not isinstance(files, dict) or not files:
             raise IndexCorruptionError("index manifest has no file checksums")
         for relative, expected in files.items():
-            if (
-                not isinstance(relative, str)
-                or Path(relative).is_absolute()
-                or ".." in Path(relative).parts
-            ):
+            if not isinstance(relative, str):
                 raise IndexCorruptionError("index manifest contains an unsafe path")
-            path = self.index_path / relative
-            if not path.is_file() or _sha256(path) != expected:
+            try:
+                path = ensure_within_root(self.index_path / relative, self.index_path)
+            except (PathValidationError, OSError, ValueError) as exc:
+                raise IndexCorruptionError("index manifest contains an unsafe path") from exc
+            if path == self.index_path or not path.is_file() or _sha256(path) != expected:
                 raise IndexCorruptionError(f"index integrity check failed: {relative}")
         return manifest
 

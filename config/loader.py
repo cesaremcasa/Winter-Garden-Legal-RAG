@@ -10,23 +10,34 @@ from typing import Any, Iterator
 
 import yaml
 
+from config.paths import (
+    PathValidationError,
+    ensure_within_root,
+    normalize_path,
+    resolve_under_root,
+)
+
 
 def runtime_root() -> Path:
     """Return the external working directory used for indexes and operator data."""
 
     configured = os.getenv("WGLR_RUNTIME_DIR")
-    return Path(configured).expanduser().resolve() if configured else Path.cwd().resolve()
+    if configured:
+        # Operators choose the runtime directory; still normalize and reject
+        # encoded or NUL-bearing values before any filesystem use.
+        return normalize_path(configured)
+    return Path.cwd().resolve()
 
 
 def resolve_runtime_path(value: str | Path, *, env_var: str | None = None) -> Path:
     """Resolve a config path outside the installed package."""
 
+    root = runtime_root()
     if env_var:
         override = os.getenv(env_var)
         if override:
-            return Path(override).expanduser().resolve()
-    path = Path(value).expanduser()
-    return path.resolve() if path.is_absolute() else (runtime_root() / path).resolve()
+            return resolve_under_root(override, root, allow_absolute=True)
+    return resolve_under_root(value, root, allow_absolute=True)
 
 
 def _packaged_config_resource():
@@ -47,14 +58,15 @@ def source_path_for_config(value: str | Path) -> Iterator[Path]:
     """Resolve operator sources, falling back to the bundled CC0 fixture."""
 
     configured = os.getenv("WGLR_SOURCE_PATH")
+    root = runtime_root()
     if configured:
-        yield Path(configured).expanduser().resolve()
+        yield resolve_under_root(configured, root, allow_absolute=True)
         return
     candidate = resolve_runtime_path(value)
     if candidate.is_dir():
         yield candidate
         return
-    normalized = Path(value).as_posix().rstrip("/")
+    normalized = Path(str(value)).as_posix().rstrip("/")
     if normalized in {"data/fixtures", "./data/fixtures"}:
         with packaged_fixture_path() as fixture:
             yield fixture
@@ -65,26 +77,24 @@ def source_path_for_config(value: str | Path) -> Iterator[Path]:
 def _config_path(config_path: str | None) -> Path | None:
     """Resolve an explicit/runtime config path, or return ``None`` for package data."""
 
+    root = runtime_root()
     if config_path is None:
         configured = os.getenv("WGLR_CONFIG")
         if configured:
             config_path = configured
         else:
-            local = runtime_root() / "config" / "config.yaml"
+            local = root / "config" / "config.yaml"
             if local.is_file():
-                return local
+                return ensure_within_root(local, root)
             return None
 
-    path = Path(config_path).expanduser()
-    if path.is_absolute():
-        return path
-    candidate = runtime_root() / path
-    if candidate.is_file():
-        return candidate
+    resolved = resolve_under_root(config_path, root, allow_absolute=True)
+    if resolved.is_file():
+        return resolved
     # The historical default is also accepted when imported from a wheel.
-    if path.as_posix() == "config/config.yaml":
+    if Path(str(config_path)).as_posix() == "config/config.yaml":
         return None
-    return candidate
+    return resolved
 
 
 def load_config(config_path: str | None = None) -> dict[str, Any]:
@@ -121,3 +131,13 @@ def get_config_value(
     """Return one configuration value, preserving the original helper contract."""
 
     return load_config(config_path).get(key, default)
+
+
+__all__ = [
+    "PathValidationError",
+    "get_config_value",
+    "load_config",
+    "resolve_runtime_path",
+    "runtime_root",
+    "source_path_for_config",
+]

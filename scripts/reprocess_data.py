@@ -18,6 +18,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config.loader import load_config
+from config.paths import PathValidationError, ensure_within_root, resolve_under_root
 from parsers.html_parser import HTMLParser
 from parsers.pdf_parser import PDFParser
 from utils.logger import get_logger
@@ -34,11 +35,10 @@ def clean_outputs(processed_path: str):
     """
     logger.info(f"Cleaning old outputs from: {processed_path}")
     
-    path = Path(processed_path).expanduser().resolve()
     project_root = Path(__file__).resolve().parents[1]
     try:
-        path.relative_to(project_root)
-    except ValueError as exc:
+        path = ensure_within_root(processed_path, project_root)
+    except (PathValidationError, OSError, ValueError) as exc:
         raise ValueError("processed_path must remain inside the project") from exc
     if path.exists():
         shutil.rmtree(path)
@@ -77,7 +77,12 @@ def reprocess_sources(data_path: str, output_path: str, config: dict[str, Any]):
     )
     chunks = parser.parse_directory(data_path) + html_parser.parse_directory(data_path)
     chunks.sort(key=lambda chunk: str(chunk["id"]))
-    output = Path(output_path).resolve() / "chunks.jsonl"
+    project_root = Path(__file__).resolve().parents[1]
+    try:
+        output_dir = ensure_within_root(output_path, project_root)
+    except (PathValidationError, OSError, ValueError) as exc:
+        raise ValueError("output_path must remain inside the project") from exc
+    output = output_dir / "chunks.jsonl"
     with output.open("w", encoding="utf-8") as stream:
         for chunk in chunks:
             stream.write(json.dumps(chunk, ensure_ascii=False, sort_keys=True) + "\n")
@@ -100,12 +105,16 @@ def main():
         sys.exit(1)
     
     project_root = Path(__file__).resolve().parents[1]
-    data_path = Path(config.get("data_path", "./data/fixtures/"))
-    processed_path = Path(config.get("processed_path", "./data/processed/"))
-    if not data_path.is_absolute():
-        data_path = project_root / data_path
-    if not processed_path.is_absolute():
-        processed_path = project_root / processed_path
+    data_path = resolve_under_root(
+        str(config.get("data_path", "./data/fixtures/")),
+        project_root,
+        allow_absolute=True,
+    )
+    processed_path = resolve_under_root(
+        str(config.get("processed_path", "./data/processed/")),
+        project_root,
+        allow_absolute=False,
+    )
     
     # Clean old outputs
     clean_outputs(str(processed_path))
